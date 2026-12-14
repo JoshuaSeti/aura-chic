@@ -1,29 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { createHash } from "node:crypto";
-
-// PHP-style urlencode
-function phpUrlencode(value: string): string {
-  return encodeURIComponent(value)
-    .replace(/%[0-9a-f]{2}/g, (m) => m.toUpperCase())
-    .replace(/%20/g, "+")
-    .replace(/!/g, "%21")
-    .replace(/\*/g, "%2A")
-    .replace(/'/g, "%27")
-    .replace(/\(/g, "%28")
-    .replace(/\)/g, "%29")
-    .replace(/~/g, "%7E");
-}
-
-function buildSignature(data: Record<string, string>, passphrase?: string): string {
-  const pairs = Object.entries(data)
-    .filter(([k, v]) => k !== "signature" && v !== undefined && v !== null && v !== "")
-    .map(([k, v]) => `${k}=${phpUrlencode(String(v))}`);
-  let s = pairs.join("&");
-  if (passphrase && passphrase.length > 0) {
-    s += `&passphrase=${phpUrlencode(passphrase)}`;
-  }
-  return createHash("md5").update(s).digest("hex");
-}
+import { isValidItnSignature, rawParamString } from "./signature.ts";
 
 // Valid Payfast IP ranges (resolve hostnames at runtime)
 const PAYFAST_HOSTS = ["www.payfast.co.za", "sandbox.payfast.co.za", "w1w.payfast.co.za", "w2w.payfast.co.za"];
@@ -55,14 +31,9 @@ Deno.serve(async (req) => {
     const data: Record<string, string> = {};
     for (const [k, v] of params.entries()) data[k] = v;
 
-    const receivedSignature = data.signature;
-    const dataForSig = { ...data };
-    delete dataForSig.signature;
-
     // 1. Verify signature
-    const expectedSignature = buildSignature(dataForSig, passphrase);
-    if (expectedSignature !== receivedSignature) {
-      console.error("Invalid signature", { expectedSignature, receivedSignature });
+    if (!isValidItnSignature(text, passphrase)) {
+      console.error("Invalid ITN signature", { orderId: data.m_payment_id, fields: Object.keys(data) });
       return new Response("Invalid signature", { status: 400 });
     }
 
@@ -78,9 +49,7 @@ Deno.serve(async (req) => {
     }
 
     // 3. Server-side validate with Payfast
-    const validateBody = Object.entries(dataForSig)
-      .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
-      .join("&");
+    const validateBody = rawParamString(text);
     const validateUrl = "https://www.payfast.co.za/eng/query/validate";
     const validateRes = await fetch(validateUrl, {
       method: "POST",
@@ -141,7 +110,7 @@ Deno.serve(async (req) => {
       return new Response("Amount mismatch", { status: 400 });
     }
 
-    await supabase
+    const { error: updateError } = await supabase
       .from("orders")
       .update({
         payment_status: nextPaymentStatus,
@@ -149,6 +118,12 @@ Deno.serve(async (req) => {
         payment_reference: pfPaymentId || null,
       })
       .eq("id", orderId);
+
+    if (updateError) {
+      console.error("Order update failed", { orderId, updateError });
+      return new Response("Update failed", { status: 500 });
+    }
+    console.log("ITN processed", { orderId, paymentStatus });
 
     return new Response("OK", { status: 200 });
   } catch (e) {

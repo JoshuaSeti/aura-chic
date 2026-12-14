@@ -113,9 +113,30 @@ const AdminOrders = () => {
     },
   });
 
+  const checkPayfast = useMutation({
+    mutationFn: async () => {
+      const { data, error } = await supabase.functions.invoke("payfast-reconcile", { body: { apply: true } });
+      if (error) throw error;
+      return data as { updated?: number; pending?: number };
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+      const updated = data?.updated ?? 0;
+      toast.success(updated > 0
+        ? `${updated} order${updated === 1 ? "" : "s"} confirmed as paid by Payfast`
+        : "Payfast shows no payment for the orders still awaiting payment");
+    },
+    onError: () => toast.error("Could not check payments with Payfast"),
+  });
+
   return (
     <div>
-      <h1 className="font-display text-2xl mb-6">Orders</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <h1 className="font-display text-2xl">Orders</h1>
+        <Button variant="outline" size="sm" className="font-body" disabled={checkPayfast.isPending} onClick={() => checkPayfast.mutate()}>
+          {checkPayfast.isPending ? "Checking Payfast..." : "Check payments with Payfast"}
+        </Button>
+      </div>
 
       <div className="bg-card rounded border border-border overflow-hidden">
         <Table>

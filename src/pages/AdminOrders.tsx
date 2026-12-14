@@ -3,6 +3,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import type { Json, Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { formatPrice } from "@/lib/utils";
@@ -22,6 +25,71 @@ const paymentColors: Record<string, string> = {
   failed: "bg-destructive/20 text-destructive",
   cancelled: "bg-destructive/20 text-destructive",
 };
+
+const displayValue = (value: Json | undefined): string => {
+  if (value === null || value === undefined || value === "") return "Not provided";
+  return typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
+};
+
+const Detail = ({ label, value }: { label: string; value: string }) => (
+  <div className="space-y-1 min-w-0">
+    <dt className="text-xs text-muted-foreground">{label}</dt>
+    <dd className="text-sm whitespace-pre-wrap break-words">{value}</dd>
+  </div>
+);
+
+const OrderDetails = ({ order }: { order: Tables<"orders"> }) => (
+  <Dialog>
+    <DialogTrigger asChild>
+      <Button variant="outline" size="sm" aria-label={`View details for order ${order.id}`}>View details</Button>
+    </DialogTrigger>
+    <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto font-body">
+      <DialogHeader>
+        <DialogTitle className="font-display text-2xl">Order details</DialogTitle>
+        <DialogDescription className="break-all">Order {order.id}</DialogDescription>
+      </DialogHeader>
+      <section className="space-y-3">
+        <h2 className="font-display text-xl">Customer & delivery</h2>
+        <dl className="grid gap-4 sm:grid-cols-2">
+          <Detail label="Customer name" value={order.customer_name} />
+          <Detail label="Email" value={order.customer_email} />
+          <Detail label="Phone" value={displayValue(order.customer_phone)} />
+          <Detail label="Shipping address" value={order.shipping_address} />
+        </dl>
+      </section>
+      <section className="space-y-3 border-t border-border pt-4">
+        <h2 className="font-display text-xl">Ordered items</h2>
+        {Array.isArray(order.items) && order.items.length > 0 ? order.items.map((item, index) => (
+          <div key={index} className="rounded border border-border p-4 space-y-3">
+            <h3 className="font-semibold text-sm">Item {index + 1}</h3>
+            {item && typeof item === "object" && !Array.isArray(item) ? (
+              <dl className="grid gap-3 sm:grid-cols-2">
+                {Object.entries(item).map(([key, value]) => (
+                  <Detail key={key} label={key === "price" ? "Unit price" : key.replace(/_/g, " ").replace(/^./, (letter) => letter.toUpperCase())}
+                    value={key === "price" && typeof value === "number" ? formatPrice(value) : displayValue(value)} />
+                ))}
+              </dl>
+            ) : <p className="text-sm whitespace-pre-wrap break-words">{displayValue(item)}</p>}
+          </div>
+        )) : <p className="text-sm whitespace-pre-wrap break-words">{Array.isArray(order.items) ? "No item details recorded" : displayValue(order.items)}</p>}
+      </section>
+      <section className="space-y-3 border-t border-border pt-4">
+        <h2 className="font-display text-xl">Payment & order information</h2>
+        <dl className="grid gap-4 sm:grid-cols-2">
+          <Detail label="Order total (including shipping)" value={formatPrice(order.total)} />
+          <Detail label="Discount amount" value={formatPrice(order.discount_amount ?? 0)} />
+          <Detail label="Discount code" value={displayValue(order.discount_code)} />
+          <Detail label="Payment provider" value={displayValue(order.payment_provider)} />
+          <Detail label="Payment reference" value={displayValue(order.payment_reference)} />
+          <Detail label="Payment status" value={order.payment_status.replace(/_/g, " ")} />
+          <Detail label="Order status" value={order.status.replace(/_/g, " ")} />
+          <Detail label="Created" value={format(new Date(order.created_at), "MMM d, yyyy HH:mm:ss")} />
+          <Detail label="Last updated" value={format(new Date(order.updated_at), "MMM d, yyyy HH:mm:ss")} />
+        </dl>
+      </section>
+    </DialogContent>
+  </Dialog>
+);
 
 const AdminOrders = () => {
   const queryClient = useQueryClient();
@@ -59,13 +127,14 @@ const AdminOrders = () => {
               <TableHead className="font-body text-xs tracking-wider uppercase">Payment</TableHead>
               <TableHead className="font-body text-xs tracking-wider uppercase">Status</TableHead>
               <TableHead className="font-body text-xs tracking-wider uppercase">Date</TableHead>
+              <TableHead className="font-body text-xs tracking-wider uppercase">Details</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? (
-              <TableRow><TableCell colSpan={6} className="text-center font-body text-muted-foreground py-8">Loading...</TableCell></TableRow>
+              <TableRow><TableCell colSpan={7} className="text-center font-body text-muted-foreground py-8">Loading...</TableCell></TableRow>
             ) : orders?.length === 0 ? (
-              <TableRow><TableCell colSpan={6} className="text-center font-body text-muted-foreground py-8">No orders yet</TableCell></TableRow>
+              <TableRow><TableCell colSpan={7} className="text-center font-body text-muted-foreground py-8">No orders yet</TableCell></TableRow>
             ) : orders?.map((order) => (
               <TableRow key={order.id}>
                 <TableCell className="font-body text-xs text-muted-foreground">{order.id.slice(0, 8)}...</TableCell>
@@ -102,6 +171,7 @@ const AdminOrders = () => {
                 <TableCell className="font-body text-xs text-muted-foreground">
                   {format(new Date(order.created_at), "MMM d, yyyy")}
                 </TableCell>
+                <TableCell><OrderDetails order={order} /></TableCell>
               </TableRow>
             ))}
           </TableBody>
